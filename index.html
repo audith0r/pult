@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="uk">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Пульт</title>
+<style>
+html,body{margin:0;height:100%;background:#fff;color:#1b2420;font:16px/1.5 system-ui,sans-serif}
+#say{display:grid;place-items:center;height:100%;padding:0 24px;text-align:center}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
+@media (prefers-color-scheme:dark){html,body{background:#101513;color:#e8efe9}}
+</style>
+<div id="say">Відкриваю…</div>
+<script>
+async function unlock(file, key) {
+  const S = crypto.subtle, bytes = new TextEncoder(), box = file.slice(32);
+  const mac = await S.importKey('raw', bytes.encode('mac:' + key), {name: 'HMAC', hash: 'SHA-256'}, false, ['verify']);
+  if (!await S.verify('HMAC', mac, file.slice(0, 32), box)) return null;
+  const base = await S.importKey('raw', bytes.encode(key), 'PBKDF2', false, ['deriveBits']);
+  const bits = await S.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: box.slice(8, 16), iterations: 100000}, base, 384);
+  const aes = await S.importKey('raw', bits.slice(0, 32), 'AES-CBC', false, ['decrypt']);
+  const zip = await S.decrypt({name: 'AES-CBC', iv: bits.slice(32)}, aes, box.slice(16));
+  return new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+</script>
+<script>
+const say = text => { document.querySelector('iframe')?.remove(); document.getElementById('say').textContent = text; };
+let seen = '';
+async function show(quiet) { // quiet: вкладка вже відкрита, тихо беремо свіжу сторінку, коли вона з'явилась
+  const key = location.hash.slice(1);
+  if (!key) return say('Потрібне повне посилання: після знака # у ньому має бути ключ.');
+  try {
+    const file = await fetch('data.bin?' + Date.now(), {cache: 'no-store'});
+    if (!file.ok) throw new Error(file.status);
+    const box = await file.arrayBuffer(), mark = new Uint8Array(box.slice(0, 32)).join();
+    if (quiet && mark === seen) return;
+    const page = await unlock(box, key);
+    if (page == null) return quiet || say('Ключ не підходить. Можливо, посилання скопійоване не повністю або вже змінене.');
+    const old = quiet && document.querySelector('iframe')?.contentWindow, place = old ? old.location.hash : '', y = old ? old.scrollY : 0;
+    const frame = document.createElement('iframe');
+    frame.title = 'Пульт каналів';
+    frame.onload = () => frame.contentWindow.scrollTo(0, y);
+    frame.src = URL.createObjectURL(new Blob([page], {type: 'text/html;charset=utf-8'})) + place;
+    seen = mark; say(''); document.body.append(frame);
+  } catch (e) { quiet || say('Не вдалося відкрити: немає мережі або застарілий браузер. Онови сторінку.'); }
+}
+const again = () => document.hidden || seen && show(true);
+addEventListener('hashchange', () => show()); document.addEventListener('visibilitychange', again); setInterval(again, 300000); show();
+</script>
+</html>
